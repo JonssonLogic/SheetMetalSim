@@ -79,8 +79,12 @@ reaching 0.5 mm carries 5.4x its real mass. Check `added mass` in `glstat` early
 | 09-14 | `ADDED_MASS_CALIBRATION` | (new) | **`2.0`** — LS-DYNA adds twice the arithmetic, empirical |
 | 09-14 | step 2 readout | mass on the finest element | **+ a blank-mass range row**, `READOUT_ROWS` 7 — 8 |
 | 09-11 | blank `target_element_length` | fixed `2` in the `.ansa_mpar` | set per level via `mesh.SetMeshParamTargetLength` — the file value is now only a fallback |
+| 12-02 | topology before meshing | bare `base.Topo()` first in `_run`: visible CONS, and joins **across parts** (`paste_different_pids` defaults to `True`) | `_keep_parts_apart`: release CONS and hot points shared between parts, then `base.Topo(cons="all", paste_different_pids=False)`, then count both again. See "Parts joined by topology at step 2" |
 
 To revert tool meshing to v2025: set `TOOLS_MPAR = "mesh_feature_parameters.ansa_mpar"`.
+
+To revert the 12-02 topology change: delete the `_keep_parts_apart(pids)` call in `_run` and put
+`base.Topo()` back as the first line of `_run`. That brings the joins back.
 
 ### Other scripts
 
@@ -1442,6 +1446,94 @@ times s_rail's blank against 1.5 times the first part's. Per blank mass the two
 runs carried 41.0x and 42.8x — effectively the same (assuming run 16's blank was
 1.0 mm, which was not logged). For Standard on s_rail, watch added mass ÷ blank
 mass near **1.2**, which is what run 14's 47% amounts to.
+
+## Parts joined by topology at step 2 (2026-12-02)
+
+**Reported by the user.** After step 2 the blank shares nodes with a tool where the two lie close
+together; before step 2 they are separate. Screenshot, on Uppgift_2: two parts — the blank and, by
+its face count of 1 + 3, the die — with one straight edge of the blank drawn yellow (a CONS shared by
+two faces) where all its other outer edges are red, and the merged node at that edge's end. The
+question was whether meshing one part at a time, with the others hidden, would keep them apart.
+
+**It would not, and step 2 already meshes that way** — the tools under `base.Or(tools)`, then the
+blank alone. The join is made before any meshing, by the `base.Topo()` that opened `_run`. From
+ANSA's API docs for `base.Topo`: with no CONS given it works on the visible ones, it "uses as
+criteria the tolerance values that are set by the TOLERANCES(SETTINGS) function", and
+`paste_different_pids` — "If True, topology performs on CONS that belong to different PIDs" —
+defaults to `True`. A CONS joined across two parts carries one row of nodes for both, so their
+meshes share those nodes whatever is visible when each is meshed. `v2025` has the same bare
+`Topo()`, but its CAD was offset by the sheet thickness, which probably kept its parts out of reach.
+
+**Why it happens on Uppgift_2 — measured from the STEP files, 2026-12-02:**
+
+| tool | distance from the blank | joined by `Topo`? |
+|---|---|---|
+| die | flange at z 1.00, blank at 1.15: **0.15 mm**. A 50.0 mm straight die edge lies 0.150–0.153 mm from the blank's edge over its whole length; its corners are 0.150 / 0.155 mm from the blank's | yes — inside `ctolerance = 0.2` |
+| blankholder | z 1.40: 0.250 mm everywhere | no — just outside |
+| punch | 7.3 mm or more | no |
+
+The two curved die edges leaving that corner start 0.150 mm from the blank and open out to about
+1 mm, so they stay separate — the pair of red lines meeting at the user's circled corner. That
+`ctolerance` (0.2 mm, `ANSA.defaults`, beside `ntolerance = 0.05`) is the distance `Topo` uses is
+inferred from the docs' wording; that the 0.15 mm die is joined and the 0.25 mm blankholder is
+not supports it.
+
+**The first model was joined too.** Its only surviving export,
+`Beräkningar/SM_test/forming/forming.k` (2026-08-27), has the blank sharing **34 nodes** with the
+blankholder and none with the die or the punch (counted from `*ELEMENT_SHELL`). Run 14's model is
+gone; it used the same CAD and the same `base.Topo()`, so it very likely carried the same join.
+**Inferred, not measured** — and what the join did to run 14's result is not known. Whether s_rail
+(runs 16, 18) was joined is not known either.
+
+**What a shared node does in LS-DYNA.** Between two tools it is not allowed: "Two unique rigid part
+IDs may not share common nodes unless they are merged together using the rigid body merge option"
+(R16 Vol II, `*MAT_RIGID` remark 2). Between the blank and a tool, the blank node moves with the
+rigid body, fastening the sheet to the tool there. That is standard LS-DYNA behaviour, but no
+sentence saying it was found in the R16 manuals.
+
+**The fix — `FixGeoAndMesh._keep_parts_apart`. Deployed 2026-12-02 18:39 (`install.ps1 -Backup`,
+hash-verified, backups `.bak-20261202-183942`) and tested by the user in ANSA the same day:**
+
+1. Release every CONS shared by faces of two parts (`base.ReleaseCons`), then every hot point
+   still shared (`base.HotPointsRelease`, which per its docs frees the CONS next to the point as
+   well). The hot points are read again after the CONS are released, because whether releasing a
+   CONS frees the points at its ends is not documented, and the user's report is of a corner. `Topo`
+   never takes a join apart, so without this a model put through the old step 2 keeps its joins.
+2. `base.Topo(cons="all", paste_different_pids=False)`. Each part's own faces are still stitched:
+   the mesh needs that to be continuous across face boundaries, and `AutoCalculateOrientation`
+   needs it to carry orientation from face to face. `"all"` rather than visible, because the
+   release can also part two faces of one part that met on the same edge or point.
+3. Count shared CONS and hot points again and print `[OK]`, or `[ERROR]` per kind with the parts
+   named. A join that survives — a failed release, or ANSA not honouring the flag — then shows in
+   the console instead of in the run.
+
+Part ownership comes from `CollectEntities(pid, "FACE")`, which step 2 already relies on, and
+`GetFacesOfCons` / `GetFacesOfHotPoints`. `"HOT POINT"` with a space is the keyword ANSA's own docs
+use. An empty CONS or hot point collection is reported as "could not collect", not as "none
+shared" — the `"SHELL"` trap.
+
+**Checked offline against stubbed `ansa` modules**, seven cases: a fresh import (the blank's own
+faces joined, the die kept off), a model joined by the old code, including a corner shared by two
+blank faces and the die, a shared corner point on its own, and four failure paths (`ReleaseCons`
+failing, `HotPointsRelease` failing, an empty `"HOT POINT"` collection, `Topo` ignoring the flag),
+each ending in `[ERROR]`. The stubs encode a reading of the docs for `ReleaseCons`,
+`HotPointsRelease` and `Topo`; whether ANSA behaves that way is what the test in ANSA settles.
+
+**To verify in ANSA:** run step 2 on the Uppgift_2 model that already shows the merged corner, so
+the release path is exercised too. Expect `[OK] Released ... blank+die` and then
+`[OK] Topology: ...`. The blank's straight edge should turn from yellow to red, and the corner
+should have one node per part. Then a fresh import of the same files, which should print only the
+`[OK] Topology` line.
+
+**Result — user, in ANSA, on Uppgift_2, 2026-12-02: "that solved it."** The parts no longer come out
+of step 2 joined. The console output was not passed on, so which lines printed — and whether a
+model joined by the old step 2 was among what was re-run — is not recorded. Pushed to `main` the
+same day, which is all a student needs: `install.bat` installs whatever `main` holds when it runs.
+
+**Noticed, not acted on:** Uppgift_2's CAD is not offset-free — blank at z 1.15, die flange 1.00,
+blankholder 1.40. "The CAD carries no thickness offset" (CLAUDE.md) and `MST = -(t + 0.1)` were
+worked out on the first model, where it is. What `MST` does on top of a 0.15 / 0.25 mm gap has not
+been checked.
 
 ## Blank material
 

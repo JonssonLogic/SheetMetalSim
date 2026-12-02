@@ -627,6 +627,122 @@ def _inconsistent_edges(pid):
     return bad
 
 
+def _shared_between_parts(pids, search_type, faces_of):
+    """Edges or corner points that faces of two or more parts have in common.
+
+    search_type is "CONS", with faces_of = base.GetFacesOfCons, or "HOT POINT",
+    with base.GetFacesOfHotPoints. Once meshed, a shared CONS is a row of nodes
+    the parts share and a shared hot point is a node they share.
+
+    Returns a list of (entity, "blank+die") pairs. Returns None when nothing of
+    that type could be collected at all: a model with faces always has CONS and
+    hot points, so an empty collection means the question was asked the wrong
+    way, not that the answer is "none" - the trap that kept "SHELL" reporting
+    no mesh.
+    """
+    owner = {}
+    for pid in pids:
+        for f in _faces_of(pid):
+            owner[f._id] = pid
+    if not owner:
+        return []
+
+    entities = base.CollectEntities(constants.LSDYNA, None, search_type)
+    if not entities:
+        return None
+
+    shared = []
+    for e in entities:
+        names = {}
+        for f in faces_of(e) or []:
+            pid = owner.get(f._id)
+            if pid is not None:
+                names[pid._id] = str(pid._name)
+        if len(names) > 1:
+            shared.append((e, "+".join(sorted(names.values()))))
+    return shared
+
+
+def _summary(shared):
+    """Which parts are joined, and how many times: 'blank+die (3), ...'."""
+    counts = {}
+    for _, parts in shared:
+        counts[parts] = counts.get(parts, 0) + 1
+    return ", ".join("%s (%d)" % (p, n) for p, n in sorted(counts.items()))
+
+
+def _keep_parts_apart(pids):
+    """Stitch each part's own faces together, and never two parts together.
+
+    base.Topo() joins CONS and hot points that lie within ANSA's matching
+    distance, and by default it does so across parts too - paste_different_pids
+    defaults to True. A shared CONS carries ONE row of nodes, and a shared hot
+    point one node, for every face on it, so two parts joined by topology share
+    nodes there however the meshing is scoped: hiding a part decides which
+    faces get meshed, not which nodes a CONS has.
+
+    This CAD makes that easy to hit, because the tools sit on the blank or a
+    fraction of a millimetre off it. Measured on Uppgift_2's STEP files
+    (2026-12-02): the die's
+    flange lies 0.15 mm under the blank, inside the 0.2 mm ctolerance set in
+    ANSA.defaults, along a 50 mm straight edge - and after a bare base.Topo()
+    the user found the blank's corner at the end of that edge merged with the
+    die. A blank node shared with a rigid tool is fastened to it; two rigid
+    tools may not share nodes at all (R16 *MAT_RIGID remark 2).
+
+    Within a part the stitching is wanted: it makes the mesh continuous across
+    face boundaries, and AutoCalculateOrientation can only carry orientation
+    across faces that are connected.
+
+    Topo never takes a join apart, so a model put through step 2 before this
+    change keeps its joins unless they are released here. Releasing also parts
+    faces of ONE part that met on the same edge or point, which is why the Topo
+    below covers every CONS rather than the visible ones a bare Topo() takes.
+    """
+    joins = (("CONS", base.GetFacesOfCons, base.ReleaseCons, "edges"),
+             ("HOT POINT", base.GetFacesOfHotPoints, base.HotPointsRelease,
+              "corner points"))
+
+    # Edges first, then the corner points read afresh. Whether releasing an
+    # edge also frees the points at its ends is not documented, and a point
+    # left shared is a node left shared - which is what the user found.
+    # HotPointsRelease frees the edges next to a point as well; the Topo below
+    # joins those again within each part.
+    for search_type, faces_of, release, what in joins:
+        shared = _shared_between_parts(pids, search_type, faces_of)
+        if not shared:
+            continue
+        try:
+            released = release([e for e, _ in shared]) == 1
+        except Exception as err:
+            print("[ERROR] " + repr(err))
+            released = False
+        print("%s %d %s joining two parts: %s"
+              % ("[OK] Released" if released else "[ERROR] Could not release",
+                 len(shared), what, _summary(shared)))
+
+    base.Topo(cons="all", paste_different_pids=False)
+
+    # Checked again after the Topo, so that a join from anywhere - a release
+    # that failed, or ANSA not honouring the flag - is reported here rather
+    # than found in the run.
+    clean = True
+    for search_type, faces_of, _, what in joins:
+        shared = _shared_between_parts(pids, search_type, faces_of)
+        if shared is None:
+            print("[ERROR] Could not collect the model's " + what
+                  + " - not checked whether two parts share any")
+            clean = False
+        elif shared:
+            print("[ERROR] %d %s still join two parts: %s"
+                  % (len(shared), what, _summary(shared)))
+            print("        Their meshes will share nodes there.")
+            clean = False
+    if clean:
+        print("[OK] Topology: each part connected on its own - no edge or"
+              " corner point is shared between parts")
+
+
 def orient_tools_towards_blank(blank, tools):
     """Aim every tool's shell normals at the blank.
 
@@ -858,7 +974,6 @@ def FixGeoMesh():
 
 def _run(level, length, maxlvl, dt2ms):
 
-    base.Topo()
     pids = base.CollectEntities(constants.LSDYNA, None, "SECTION_SHELL", False) 				# Select all pids
 
     if not pids:
@@ -874,6 +989,11 @@ def _run(level, length, maxlvl, dt2ms):
     # Before meshing, so that a failure here is reported next to the mesh it
     # belongs with rather than half an hour later at export.
     _store_level(blank, level, length, maxlvl, dt2ms)
+
+    # Was a bare base.Topo(), which joined the blank to any tool whose edge lay
+    # within 0.2 mm of it - see _keep_parts_apart. Before AutoCalculateOrientation,
+    # which can only carry orientation across faces that are connected.
+    _keep_parts_apart(pids)
 
     base.AutoCalculateOrientation(pids, True) 													# Orient pids
     ret = base.CheckAndFixGeometry(pids, ["TRIPLE CONS", "NEEDLE FACE"], [1, 1], True, True)	# Geometry check and fix ([1,1] for two errors etc.)

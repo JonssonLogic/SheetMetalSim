@@ -18,7 +18,7 @@ Target: ANSA / META **v25.1.1**, LS-DYNA (Student edition is installed at
 
 ## Where the project is right now
 
-**Last updated 2026-09-16.** Update this section when the situation changes; it is what a new
+**Last updated 2026-12-02.** Update this section when the situation changes; it is what a new
 session reads first.
 
 ### Status
@@ -116,6 +116,22 @@ user's choice of the three options put to them, 2026-09-17). **Both deployed 202
 `~/.BETA/.../3D-teknik/` match. **Tested by the user the same day: both work**, the export
 confirmation included.
 
+**Parts joined at step 2 — fixed 2026-12-02, tested by the user in ANSA the same day: it works.**
+Reported by the user on Uppgift_2: after step 2 the blank shared nodes with the die along one edge
+and at its corner. The cause was the bare `base.Topo()` that opened step 2. It joins CONS lying
+within ANSA's 0.2 mm matching distance **across parts too**, and Uppgift_2's die flange lies 0.15 mm
+under the blank (measured from the STEP files). Meshing one part at a time with the rest hidden
+cannot help, and step 2 already meshes that way. Step 2 now releases any CONS or hot point two
+parts share, runs `Topo` within each part only, and checks again
+(`FixGeoAndMesh._keep_parts_apart`). **The first model's 2026-08-27 export has the blank sharing 34
+nodes with the blankholder**, so run 14 very likely carried the same join. Details in
+`docs/test-log.md`, "Parts joined by topology at step 2". **Deployed 2026-12-02 18:39** with
+`install.ps1 -Backup`, hash-verified, backups at `.bak-20261202-183942`; the repo and
+`~/.BETA/.../3D-teknik/` match, and `FixGeoAndMesh.py` was the only script that changed.
+**Tested by the user on Uppgift_2 the same day: "that solved it".** Committed and pushed to `main`
+2026-12-02, so students get it by running `install.bat` again — nothing about the installer had to
+change, since it fetches `main` afresh on every run.
+
 ~~**Ready for a session to pick up: recalibrate the step 2 added-mass estimate.**~~ **Done 2026-09-14**,
 to the brief in `docs/open-decisions.md` item 7. What remains from it is the optional LS-DYNA test
 that would explain the factor of two, and the runtime estimate's own calibration — both listed
@@ -123,6 +139,12 @@ there under "Not part of this change".
 
 ### Open and unresolved
 
+- **Earlier runs may have had the blank fastened to a tool.** Every model set up before 2026-12-02
+  went through a step 2 that joins parts lying within 0.2 mm of each other. The first model's
+  2026-08-27 export shares 34 nodes between blank and blankholder (counted). Run 14's model is gone,
+  so whether the reference run carried the join, and what it did to the result, is inferred, not
+  measured. Re-running today's step 2 on an old model releases the joins by design; the user's test
+  of the fix (2026-12-02, "that solved it") did not say whether that path was among what was checked.
 - **`glstat`'s added-mass percentage includes the rigid tools**, whose mass is only their area times
   a nominal 1.0 mm. Per blank mass, run 14 carried 1.2x and run 15 43x. Read added mass as `glstat`'s
   absolute value ÷ the blank's mass in `d3hsp`; the rule of thumb in `docs/solver-settings.md` still
@@ -178,6 +200,11 @@ there under "Not part of this change".
   filename — the case that would bite is a renamed `.ansa_mpar` sitting next to its replacement.
   Clearing the destination before copying would fix it, at the cost of the folder no longer being
   safe to keep anything else in.
+- **The repo's `Ansa/ANSA.xml` carries ANSA's recent-files list from this machine** — 22 entries
+  from August 2025, into Dropbox, `KallesDyna` and other folders here (counted 2026-12-02). ANSA
+  rewrites `ANSA.xml` on closing, so every install puts that 2025 list back over the user's current
+  one, and every student install shows them paths that do not exist on their machine. Harmless, but
+  worth stripping the `recent_file` entries from the repo copy. Not changed.
 
 ### What has NOT been touched
 
@@ -410,6 +437,16 @@ argument at all** and silently act on whatever is currently visible:
 Scoping them means calling `base.Or(entities)` to isolate first, then `base.All()` to restore.
 `FixGeoAndMesh.py` does this in a `try/finally` — that is what keeps `FixQuality` from wrecking
 the tools' STL mesh. If you add code near these calls, check what is visible.
+
+**Visibility decides which faces get meshed, never which nodes they share — topology does.** A
+CONS shared by two faces carries one row of nodes for both, and a shared hot point one node, so two
+parts whose geometry is joined share nodes however the meshing is scoped. And **`base.Topo()` joins
+across parts unless told not to**: `paste_different_pids` defaults to `True`, so a bare `Topo()`
+pastes any two CONS within the matching distance (`ctolerance = 0.2` in `ANSA.defaults`), whichever
+parts they belong to. That fastened Uppgift_2's blank to its die, which lies 0.15 mm under it
+(2026-12-02). Step 2 now releases anything two parts share and calls
+`Topo(cons="all", paste_different_pids=False)`; see `FixGeoAndMesh._keep_parts_apart`. Hot points
+are collected as `"HOT POINT"`, with a space, as in ANSA's own docs.
 
 **Entity keywords are deck-specific, and a wrong one returns nothing rather than failing.**
 `base.CollectEntities(constants.LSDYNA, part, "SHELL", True)` returns an empty list for every part
