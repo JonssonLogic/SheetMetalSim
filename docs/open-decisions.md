@@ -8,8 +8,9 @@ for the session that implements it.
 Field reference and current values: [solver-settings.md](solver-settings.md).
 
 Status: items 1-4 open as of 2026-08-21; item 5 worked around 2026-08-26; item 6 fixed
-2026-08-28. Items 1-4 have still not been tested in a solve. Item 7 decided 2026-09-14, not
-implemented.
+2026-08-28. Items 1-4 have still not been tested in a solve. Item 7 decided 2026-09-14,
+~~not implemented~~ **implemented the same day; the readout it corrected was removed from step 2
+on 2026-12-02.** Item 8 opened 2026-12-02, not changed.
 
 ---
 
@@ -230,6 +231,12 @@ user were answered that day: `MASS_FACTOR_WARNING` stays at **5.0**, so run 18's
 warns, and the **blank-mass range row was added**. The brief is kept for the record, and for
 the factor-of-two test under "Not part of this change", which is still open.
 
+**Superseded 2026-12-02: the readout and the warning are gone.** The user had them removed from
+step 2 because students were confused by them, and every constant and function named below was
+deleted with them (`git show bb5b8db:Ansa/3D-teknik/FixGeoAndMesh.py` is the last version that has
+them). The measurements in "Why" still stand, and the factor-of-two test is still open, but nothing
+in the tool shows the estimate any more, so neither item below blocks anything a student sees.
+
 This is a script change in `FixGeoAndMesh.py`, not a deck field. The
 measurements behind it are in `docs/test-log.md`, "The step 2 dialog underestimates added mass
 about 3x" and "`glstat`'s added-mass percentage includes the rigid tools".
@@ -363,6 +370,72 @@ separate open item — a judgement about thresholds, not arithmetic.
   first model's 6643 tool elements. s_rail's tools are 9992, and run 16 took 70 min where the
   formula gives 22 for the same settings. Using the real tool element count would need the tools to
   be meshed before the dialog opens. Record it; do not fix it in the same pass.
+
+---
+
+## 8. `ADPSIZE = 1.0` stops refinement near 1 mm, whatever `MAXLVL` allows
+
+**Priority: medium.** Found 2026-12-02, when step 2 began offering `MAXLVL` up to 5. **Not
+changed**: whether to change it is the user's decision.
+
+`explicit-main.k` line 75, field 1, columns 1–10, value `1.0`, unchanged since the original deck.
+Step 7 does not write it, so every solve level gets the template's value. LS-DYNA R16 Vol I,
+`*CONTROL_ADAPTIVE`:
+
+> ADPSIZE — Minimum shell size to be adapted based on element edge length. If undefined, the edge
+> length limit is ignored.
+> LT.0: Absolute value defines the minimum characteristic element length to be adapted based on
+> square root of the element area, that is, instead of comparing the shortest element edge with
+> ADPSIZE, it compares the square root of the element area with |ADPSIZE| […]
+
+and of `IADPN90 = -1`, which the deck sets: *"The actual number of elements covering the radius,
+will be controlled by ADPSIZE and MAXLVL."*
+
+So a positive `ADPSIZE` is compared with a shell's shortest edge. Read the natural way, as the size
+of the shell to be split, a shell whose shortest edge is under 1.0 mm is never split again, and
+refinement ends at elements of about 0.5–1 mm. **Read from the manual, not measured.**
+
+Each level is one halving, so the levels past the one that reaches about 1 mm split few shells or
+none:
+
+| blank | reaches ~1 mm at | `MAXLVL` that add little or nothing |
+|---|---|---|
+| 1 mm | `MAXLVL 1` | 2 (partly), 3–5 |
+| 2 mm (Standard) | `MAXLVL 2` | 3 (partly), 4–5 |
+| 4 mm (Lecture) | `MAXLVL 3` | 4 (partly), 5 |
+| 8 mm | `MAXLVL 4` | 5 (partly) |
+
+"Partly": only the shells whose shortest edge is still at least 1.0 mm split. A mesh at a given
+target has a spread of edge lengths, so how many that is depends on the geometry.
+
+**No two runs so far can have been treated differently by it.** Every one used this template value,
+and every one aimed at a finest element of 1 mm or more: levels 2 and 3 on 2–4 mm blanks (the
+table in test-log "Runs"; Standard 1.0, run 18 3.0, runs 8–10 1.0 once the off-by-one in
+"Refinement vs mass vs runtime" is applied). Comparisons between them stand. By the same reading,
+Standard's own single split skips the few 2 mm shells with an edge under 1.0 mm — small elements at
+features. That is inferred, and it is part of the reference configuration as measured, not a fault
+in it.
+
+### Options
+
+1. **Leave it** (recommended for now). `MAXLVL` 4 and 5 then mean *start coarse and refine deep*:
+   a 6 mm blank at `MAXLVL 4` reaches 0.75 mm where the tools call for it, which is useful for a
+   fast run, and nothing reaches much below half a millimetre. Since step 2 no longer estimates or
+   warns, this is also the one thing that keeps a 1 mm blank at `MAXLVL 5` from producing 0.06 mm
+   elements, which by the formula the dialog used to show would carry x150 (`-1.0E-7`) to
+   x15,000 (`-1.0E-6`) their own mass.
+2. **Step 7 writes `ADPSIZE = min(1.0, blank / 2^(MAXLVL − 1))`**: the template's value unless the
+   chosen levels go finer. Identical for Standard, Lecture and every run so far, and it makes
+   `MAXLVL` the only limit. One more generated field in `OutputToLSDyna._write_deck`, addressed by
+   name like the others. The cost is added mass, which grows with the square of the size ratio below
+   the `DT2MS` floor, and which the dialog no longer mentions.
+3. Lower the template's value. That changes Standard as well, so run 14 would stop being the
+   reference. Not recommended.
+
+**What would settle the reading:** one run with a 2 mm blank at `MAXLVL 4` on the current deck.
+Smallest elements in the final `d3plot` of about 0.5 mm would confirm this item. About 0.25 mm
+would mean `ADPSIZE` is not limiting and this item is wrong. About 1 mm would mean it limits even
+harder than read here, bounding the shells produced rather than the shell being split.
 
 ---
 

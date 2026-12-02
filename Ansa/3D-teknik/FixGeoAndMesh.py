@@ -48,14 +48,21 @@ COINCIDENT_TOL = 1.0e-3
 #
 #   blank element size   the starting mesh
 #   MAXLVL               how many times LS-DYNA may halve it. R16 Vol I: values
-#                        of 1, 2, 3 allow 1, 4, 16 shells per original shell, so
-#                        1 is no refinement, 2 is one halving, 3 is two.
+#                        of 1, 2, 3, 4, 5 allow 1, 4, 16, 64, 256 shells per
+#                        original shell, so 1 is no refinement at all, 2 is one
+#                        halving, 3 is two, and so on.
 #   DT2MS                the mass scaling floor
 #
 # Only the first of the three is an ANSA setting. MAXLVL and DT2MS are
 # *CONTROL_* fields, and ANSA is configured not to emit those, so this step
 # records them on the blank and step 7 writes them into the copy of
 # explicit-main.k it puts beside the exported model.
+#
+# The dialog has no level selector and shows no estimates - both removed
+# 2026-12-02 at the user's request, because students were confused by them.
+# The three fields are always editable and open on Standard; the Lecture button
+# fills in Lecture's values and Reset puts Standard's back. The name a result
+# is recorded under is worked out from its values - see _level_name.
 
 # level -> (blank element size, MAXLVL, DT2MS)
 LEVELS = {
@@ -78,17 +85,21 @@ LEVELS = {
     # Run 14, the reference configuration.
     "Standard": (2.0, 2, "-2.5E-7"),
 }
-LEVEL_NAMES = ["Lecture", "Standard", "Custom"]
 DEFAULT_LEVEL = "Standard"
 
-LEVEL_NOTES = {
-    "Lecture":  "Demonstrating the workflow. Nothing quantitative.",
-    "Standard": "Real work. Formability and springback trustworthy,"
-                " press forces indicative.",
-    "Custom":   "Your own combination. Watch the mass factor below.",
-}
-
-MAXLVL_CHOICES = ["1", "2", "3"]
+# 1 is a real choice - refinement off, so the blank keeps its starting size for
+# the whole run - but a bare "1" reads as one level of refinement, which it is
+# not. So that entry says what it means. No run has used it.
+#
+# Deeper levels can be stopped by the deck before MAXLVL stops them.
+# explicit-main.k has ADPSIZE = 1.0, and LS-DYNA does not split a shell whose
+# shortest edge is under ADPSIZE (R16 Vol I, *CONTROL_ADAPTIVE), so refinement
+# ends at elements of roughly 0.5-1 mm whatever MAXLVL allows. A level beyond
+# the one that brings the blank to about 1 mm therefore adds little: anything
+# above 2 for a 2 mm blank, above 3 for 4 mm, above 4 for 8 mm. Read from the
+# manual, not measured - see open-decisions 8.
+MAXLVL_CHOICES = ["1", "2", "3", "4", "5"]
+MAXLVL_LABELS = ["1 (no refinement)", "2", "3", "4", "5"]
 DT2MS_CHOICES = ["-1.0E-6", "-5.0E-7", "-2.5E-7", "-1.0E-7"]
 
 # explicit.ansa_qual rejects shells under 0.35 mm and over 10 mm, and FixQuality
@@ -96,64 +107,12 @@ DT2MS_CHOICES = ["-1.0E-6", "-5.0E-7", "-2.5E-7", "-1.0E-7"]
 MIN_BLANK_LENGTH = 1.0
 MAX_BLANK_LENGTH = 8.0
 
-# Plate wave speed of the blank, sqrt(E/(rho(1-nu^2))), and TSSFAC from
-# *CONTROL_TIMESTEP. Mass is added to elements below L = c * |DT2MS|, which
-# is 1.34 mm at -2.5E-7 and 5.37 mm at -1.0E-6.
-#
-# TSSFAC is NOT in that threshold: an element's step is TSSFAC * Lc / c and
-# the floor is TSSFAC * |DT2MS|, so it cancels. It was in it until
-# 2026-09-14, and the 1.16 mm that gave was never a measured figure despite
-# the comment here having said so. TSSFAC is right in `cycles` below, where
-# the step LS-DYNA actually takes is what matters. See open-decisions 7.
-#
-# Materials are not imported until step 3, so there is nothing to read the
-# speed off here. One constant covers all three blanks in forming_materials.k
-# to within 1.3%: 5.35e6 (STEEL_250_BH250), 5.37e6 (STEEL_420) and 5.44e6 mm/s
-# (the aluminium). The old 5.17e6 was sqrt(E/rho) for the rigid tool steel -
-# a bar speed, and the wrong material.
-WAVE_SPEED = 5.37e6
-TSSFAC = 0.9
-
-# LS-DYNA adds twice what the arithmetic above predicts. Summed element by
-# element over the real meshes it is a factor of two in all three cases
-# measured, across a 370x range (added mass / blank mass):
-#
-#   first model, t=0, 2 mm unrefined, -1.0E-6   13.4 measured, 6.7 predicted
-#   s_rail, t=0, 6 mm unrefined, -1.0E-6        0.036 measured, 0.018
-#   s_rail, formed, end of run 18               3.66 measured, 1.84
-#
-# Why it is two is NOT known - d3hsp prints no per-element time step to check
-# it against. This is a calibration, not a derivation. See open-decisions 7
-# for the method and for the test that would explain it.
-ADDED_MASS_CALIBRATION = 2.0
-
-# Punch stroke time, for the cycle and runtime estimates only. The deck's ENDTIM
-# is set at export from the actual motion curves, not from this.
-NOMINAL_STROKE_TIME = 0.1
-
-# Run 14: 444k cycles over 14,162 elements took 90 minutes. Runtime scales with
-# cycle count and with element count, but only the blank's share of that count
-# moves with the mesh size - the rigid tool mesh is identical at every level and
-# is nearly half of it. Counting the tools matters: ignoring them predicts 6
-# minutes for Lecture where including them predicts 14.
-#
-# Checked against run 15 - a 2 mm blank at -1.0E-6, measured 25 min - which this
-# predicts as 23, so it is good to about 10% where there is anything to check it
-# against. Coarser blanks than 2 mm are extrapolation.
-REFERENCE_MINUTES = 90.0
-REFERENCE_CYCLES = 444000.0
-REFERENCE_LENGTH = 2.0
-REFERENCE_TOOL_ELEMENTS = 6643.0     # run 14: die 2848 + blankholder 45 + punch1 3750
-REFERENCE_BLANK_ELEMENTS = 7519.0    # the remainder of run 14's 14,162
-
-# A mass factor on the finest element past this is worth saying out loud. Run 14
-# sits at x2.6 and its forces are usable; run 15 sat at x56.7 and its were not.
-#
-# Kept at 5.0 when the formula was corrected (user, 2026-09-14), which means
-# run 18's setting - 6 mm, MAXLVL 2, -1.0E-6, now x5.4 - starts warning. It
-# carried 3.66x its own blank mass, which solver-settings.md calls qualitative
-# only, so the warning is telling the truth even though that run looked fine.
-MASS_FACTOR_WARNING = 5.0
+# Until 2026-12-02 the dialog also estimated added mass, cycles and runtime
+# from these three numbers, and warned past a mass factor of 5. Removed at the
+# user's request: students found the estimates and the warning confusing. The
+# method and its calibration against runs 14, 15 and 18 - including the
+# unexplained factor of two LS-DYNA adds beyond the arithmetic - are in
+# open-decisions 7, and the code in the commits before that date.
 
 # How step 7 finds out what was chosen here: user-defined attributes on the
 # blank, which live inside the model and so need no file and no save.
@@ -168,14 +127,11 @@ MASS_FACTOR_WARNING = 5.0
 # assembling it, so a change to that convention cannot silently break this.
 #
 # FORMING_BLANK is carried alongside the two deck fields for two reasons: the
-# dialog reopens on what is saved, which for Custom means restoring the blank
-# size too, and step 7 puts all three numbers into *TITLE.
+# dialog reopens on what is saved, blank size included, and step 7 puts all
+# three numbers into *TITLE.
 LEVEL_ATTRIBUTES = ("FORMING_LEVEL", "FORMING_BLANK", "FORMING_MAXLVL",
                     "FORMING_DT2MS")
 ATTRIBUTE_GROUP = "Forming setup"
-
-# One label per line of the readout, rewritten on every change.
-READOUT_ROWS = 8
 
 
 def _attribute_key(name):
@@ -281,8 +237,13 @@ def _matching_choice(text, choices):
 def _saved_choice(blank):
     """Where the dialog should start: what step 2 last recorded on this model.
 
-    Returns (level, length, maxlvl, dt2ms), or None when nothing usable is
-    saved, in which case the dialog opens on DEFAULT_LEVEL.
+    Returns (length, maxlvl, dt2ms), or None when nothing usable is saved, in
+    which case the dialog opens on DEFAULT_LEVEL.
+
+    Only the values are restored, never the name. The name is worked out again
+    from whatever the fields hold when OK is pressed, so a model set up as a
+    preset that has since been redefined - Lecture may well change after run
+    17 - shows the values it was set up with and is recorded as Custom.
     """
     values = _read_level(blank)
     if not values or not values["FORMING_LEVEL"]:
@@ -324,94 +285,7 @@ def _saved_choice(blank):
         print("        The field shows " + _length_text(length) + " mm - set it"
               " to the size you want before pressing OK.")
 
-    preset = LEVELS.get(level)
-    if preset is None:
-        level = "Custom"
-    elif not (abs(preset[0] - length) <= 1e-9 * length
-              and str(preset[1]) == maxlvl and preset[2] == dt2ms):
-        # The preset has been redefined since this model was set up - Lecture
-        # may well change after run 17. Show what the model was set up with,
-        # not what the name means today.
-        print("[OK] This model was set up as " + level + ", which has changed"
-              " since. Its original values are shown as Custom.")
-        level = "Custom"
-
-    return level, length, int(maxlvl), dt2ms
-
-
-def _mass_factor(unscaled, size):
-    """What LS-DYNA multiplies an element's mass by at this size.
-
-    Elements at or above `unscaled` are left alone. Below it, mass is added
-    to bring the element's time step up to the floor, which is a square law
-    on the size - times ADDED_MASS_CALIBRATION, see there.
-    """
-    if size >= unscaled:
-        return 1.0
-    return 1.0 + ADDED_MASS_CALIBRATION * ((unscaled / size) ** 2 - 1.0)
-
-
-def _derived(length, maxlvl, dt2ms):
-    """Everything the dialog reports, from the three chosen numbers."""
-    finest = length / (2.0 ** (maxlvl - 1))
-    unscaled = WAVE_SPEED * abs(float(dt2ms))
-    factor = _mass_factor(unscaled, finest)
-    cycles = NOMINAL_STROKE_TIME / (TSSFAC * abs(float(dt2ms)))
-    elements = (REFERENCE_TOOL_ELEMENTS
-                + REFERENCE_BLANK_ELEMENTS * (REFERENCE_LENGTH / length) ** 2)
-    minutes = (REFERENCE_MINUTES * (cycles / REFERENCE_CYCLES) * elements
-               / (REFERENCE_TOOL_ELEMENTS + REFERENCE_BLANK_ELEMENTS))
-    return finest, unscaled, factor, cycles, minutes
-
-
-def _readout(level, length, maxlvl, dt2ms):
-    """The lines under the fields. Always READOUT_ROWS of them."""
-    # Before the range test below: this runs on every keystroke, and None
-    # cannot be compared with a float - that would be a traceback mid-typing.
-    if length is None:
-        rows = ["Blank element size is not a number.",
-                "Type it as 2.0 or 2,0."]
-        return rows + [""] * (READOUT_ROWS - len(rows))
-
-    if not MIN_BLANK_LENGTH <= length <= MAX_BLANK_LENGTH:
-        rows = ["Blank element size must be between %.1f and %.1f mm."
-                % (MIN_BLANK_LENGTH, MAX_BLANK_LENGTH),
-                "Outside that, ANSA's own quality criteria reject the mesh."]
-        return rows + [""] * (READOUT_ROWS - len(rows))
-
-    finest, unscaled, factor, cycles, minutes = _derived(length, maxlvl, dt2ms)
-
-    # Measured where a run exists, estimated otherwise - they are not the same
-    # kind of number and the student should be able to tell which is which.
-    if level == "Standard":
-        # Not "47% added mass" any more. That is glstat's share of the
-        # WHOLE model, rigid tools included, and would read as a
-        # contradiction beside the per-element factor above. Against its
-        # own mass the reference blank carried 2.2x. See test-log,
-        # "glstat's added-mass percentage includes the rigid tools".
-        runtime = "~90 min (measured, run 14)"
-    else:
-        runtime = "~%d min (estimated)" % max(1, int(round(minutes)))
-
-    rows = [
-        "Finest element      %.2f mm" % finest,
-        "No scaling above    %.2f mm" % unscaled,
-        "Mass on finest el.  x%.1f" % factor,
-        # The finest element is the worst case. The blank as a whole sits
-        # between the factor at its starting size and that, depending on how
-        # much of it refines - which depends on the geometry and cannot be
-        # known here. Every run with measured numbers falls inside this
-        # range, and above what the old formula called the worst case.
-        "Blank mass          x%.1f to x%.1f"
-        % (_mass_factor(unscaled, length), factor),
-        "Cycles              %s" % format(int(round(cycles)), ","),
-        "Runtime             " + runtime,
-    ]
-    if factor > MASS_FACTOR_WARNING:
-        rows.append("")
-        rows.append("WARNING: the finest elements carry %.0f times their real"
-                    " mass. Forces from this run are not usable." % factor)
-    return rows + [""] * (READOUT_ROWS - len(rows))
+    return length, int(maxlvl), dt2ms
 
 
 def _message(text):
@@ -434,14 +308,13 @@ def _typed_number(line_edit):
     """Read a number from a dialog field, whichever decimal separator was used.
 
     BCLineEditGetDouble returns guitk.constants.blank - a sentinel, not a
-    number - when the field does not hold a valid double, and this field is
-    read on every keystroke to refresh the readout. The class also runs on
-    Swedish Windows, where the decimal separator is a comma, so "2,5" can reach
-    us as text that float() will not take. Both separators are accepted.
+    number - when the field does not hold a valid double. The class also runs
+    on Swedish Windows, where the decimal separator is a comma, so "2,5" can
+    reach us as text that float() will not take. Both separators are accepted.
 
-    Returns None when the field holds nothing usable - half-typed, empty, or in
-    a form ANSA will not parse. Callers must handle that: None cannot be
-    compared with the size limits.
+    Returns None when the field holds nothing usable - empty, or in a form ANSA
+    will not parse. Callers must handle that: None cannot be compared with the
+    size limits.
     """
     try:
         value = guitk.BCLineEditGetDouble(line_edit)
@@ -467,58 +340,54 @@ def _typed_number(line_edit):
 
 
 def _chosen(data):
-    """The level and the three numbers currently shown in the dialog.
+    """The blank size, MAXLVL and DT2MS currently in the dialog.
 
-    The length is None while the field holds nothing usable - it is read on
-    every keystroke, so it is half-typed much of the time.
+    The length is None when the field holds nothing usable.
     """
-    level = guitk.BCComboBoxCurrentText(data[0])
-    length = _typed_number(data[1])
-    maxlvl = int(guitk.BCComboBoxCurrentText(data[2]))
-    dt2ms = guitk.BCComboBoxCurrentText(data[3])
-    return level, length, maxlvl, dt2ms
+    length = _typed_number(data[0])
+    # By position, not by text: the first entry reads "1 (no refinement)".
+    maxlvl = int(MAXLVL_CHOICES[guitk.BCComboBoxCurrentItem(data[1])])
+    dt2ms = guitk.BCComboBoxCurrentText(data[2])
+    return length, maxlvl, dt2ms
 
 
-def _refresh(data):
-    """Rewrite the purpose line and the readout from the current fields."""
-    level, length, maxlvl, dt2ms = _chosen(data)
-    guitk.BCLabelSetText(data[4], LEVEL_NOTES.get(level, ""))
-    for label, text in zip(data[5:], _readout(level, length, maxlvl, dt2ms)):
-        guitk.BCLabelSetText(label, text)
+def _fill(data, length, maxlvl, dt2ms):
+    """Put a blank size, MAXLVL and DT2MS into the dialog's three fields."""
+    # The typed setter, to match BCLineEditCreateDouble.
+    guitk.BCLineEditSetDouble(data[0], length)
+    guitk.BCComboBoxSetCurrentItem(data[1], MAXLVL_CHOICES.index(str(maxlvl)))
+    guitk.BCComboBoxSetCurrentItem(data[2], DT2MS_CHOICES.index(dt2ms))
 
 
-def _level_changed(box, index, data):
-    """Fill in a preset's values and lock the fields; Custom unlocks them.
-
-    The preset writes its numbers into the visible fields rather than hiding
-    them, so a student can see what Lecture and Standard actually are before
-    switching to Custom and changing one.
-    """
-    preset = LEVELS.get(guitk.BCComboBoxCurrentText(box))
-    if preset:
-        length, maxlvl, dt2ms = preset
-        # The typed setter, to match BCLineEditCreateDouble.
-        guitk.BCLineEditSetDouble(data[1], length)
-        guitk.BCComboBoxSetCurrentItem(data[2], MAXLVL_CHOICES.index(str(maxlvl)))
-        guitk.BCComboBoxSetCurrentItem(data[3], DT2MS_CHOICES.index(dt2ms))
-    for widget in (data[1], data[2], data[3]):
-        guitk.BCSetEnabled(widget, preset is None)
-    _refresh(data)
+def _lecture_pressed(button, data):
+    """Fill in Lecture's values. Nothing is locked: any field can still change."""
+    _fill(data, *LEVELS["Lecture"])
     return 0
 
 
-def _field_changed(*args):
-    """Any of the three fields changed.
-
-    The argument lists differ between a combo box (box, index, data) and a line
-    edit (edit, text, data); only the trailing data is wanted either way.
-    """
-    _refresh(args[-1])
+def _reset_pressed(button, data):
+    """Put Standard's values back, whatever the dialog opened on."""
+    _fill(data, *LEVELS[DEFAULT_LEVEL])
     return 0
+
+
+def _level_name(length, maxlvl, dt2ms):
+    """Standard or Lecture when the values are exactly that level's, else Custom.
+
+    There is nothing to choose a name with any more, so it is worked out from
+    the values: pressing Lecture and then changing one field gives Custom, and
+    typing Standard's values by hand gives Standard. Step 7 shows the name and
+    puts it in *TITLE beside the values themselves.
+    """
+    for name, (size, levels, scaling) in LEVELS.items():
+        if (abs(size - length) <= 1e-9 * size and levels == maxlvl
+                and scaling == dt2ms):
+            return name
+    return "Custom"
 
 
 def _ok_pressed(w, data):
-    level, length, maxlvl, dt2ms = _chosen(data)
+    length, maxlvl, dt2ms = _chosen(data)
     if length is None:
         print("[ERROR] Blank element size is not a number - type it as 2.0"
               " or 2,0")
@@ -533,7 +402,7 @@ def _ok_pressed(w, data):
                  " criteria reject the mesh."
                  % (MIN_BLANK_LENGTH, MAX_BLANK_LENGTH))
         return False        # 0 leaves the dialog open
-    _run(level, length, maxlvl, dt2ms)
+    _run(_level_name(length, maxlvl, dt2ms), length, maxlvl, dt2ms)
     return True
 
 
@@ -902,7 +771,7 @@ def _report_tool_mesh(tools):
 
 
 def FixGeoMesh():
-    """Ask for a solve level, then fix, mesh and check.
+    """Ask for the blank size, MAXLVL and DT2MS, then fix, mesh and check.
 
     The parts are checked before the dialog opens, so a student who has not run
     step 1 is told that rather than being asked questions about a model that
@@ -922,52 +791,42 @@ def FixGeoMesh():
     group = guitk.BCButtonGroupCreate(TopWindow, "Solve level",
                                       guitk.constants.BCVertical)
 
-    guitk.BCLabelCreate(group, "Level:")
-    level_box = guitk.BCComboBoxCreate(group, LEVEL_NAMES)
-    purpose = guitk.BCLabelCreate(group, "")
-
-    guitk.BCLabelCreate(group, "Blank element size [mm]:")
+    # The range is in the label because nothing checks the field while it is
+    # typed in any more - only OK does, and it refuses with a dialog.
+    guitk.BCLabelCreate(group, "Blank element size [mm], %g to %g:"
+                        % (MIN_BLANK_LENGTH, MAX_BLANK_LENGTH))
     length_edit = guitk.BCLineEditCreateDouble(group, LEVELS[DEFAULT_LEVEL][0])
     guitk.BCLabelCreate(group, "Adaptive levels (MAXLVL):")
-    maxlvl_box = guitk.BCComboBoxCreate(group, MAXLVL_CHOICES)
+    maxlvl_box = guitk.BCComboBoxCreate(group, MAXLVL_LABELS)
     guitk.BCLabelCreate(group, "Mass scaling floor (DT2MS):")
     dt2ms_box = guitk.BCComboBoxCreate(group, DT2MS_CHOICES)
 
-    guitk.BCLabelCreate(group, "")
-    readout = [guitk.BCLabelCreate(group, "") for _ in range(READOUT_ROWS)]
+    data = [length_edit, maxlvl_box, dt2ms_box]
+
+    # The buttons only fill in the fields. Nothing is locked, and what the
+    # fields hold when OK is pressed is what is used.
+    presets = guitk.BCBoxLayoutCreate(group, guitk.constants.BCHorizontal)
+    guitk.BCPushButtonCreate(presets, "Lecture", _lecture_pressed, data)
+    guitk.BCPushButtonCreate(presets, "Reset", _reset_pressed, data)
 
     guitk.BCSpacerCreate(group)
     guitk.BCSpacerCreate(TopWindow)
     guitk.BCDialogButtonBoxCreate(TopWindow)
 
-    data = [level_box, length_edit, maxlvl_box, dt2ms_box, purpose] + readout
-
-    # Start from what this model already has, so opening step 2 again after a
-    # Custom setup does not quietly put it back to Standard. The fields are
-    # filled before any callback is attached, so filling them fires none.
+    # Start from what this model already has, so opening step 2 again does not
+    # quietly put a model back to Standard. Reset is there for that.
     blank = next(p for p in pids if p._name == BLANK_NAME)
     saved = _saved_choice(blank)
-    level = saved[0] if saved else DEFAULT_LEVEL
     if saved:
-        _, length, maxlvl, dt2ms = saved
-        guitk.BCLineEditSetDouble(length_edit, length)
-        guitk.BCComboBoxSetCurrentItem(maxlvl_box,
-                                       MAXLVL_CHOICES.index(str(maxlvl)))
-        guitk.BCComboBoxSetCurrentItem(dt2ms_box, DT2MS_CHOICES.index(dt2ms))
-        print("[OK] Starting from the level saved on this model: " + level
-              + " (blank " + _length_text(length) + " mm, MAXLVL "
-              + str(maxlvl) + ", DT2MS " + dt2ms + ")")
+        _fill(data, *saved)
+        length, maxlvl, dt2ms = saved
+        print("[OK] Starting from the values saved on this model: blank "
+              + _length_text(length) + " mm, MAXLVL " + str(maxlvl)
+              + ", DT2MS " + dt2ms)
+    else:
+        _fill(data, *LEVELS[DEFAULT_LEVEL])
 
-    guitk.BCComboBoxSetActivatedFunction(level_box, _level_changed, data)
-    guitk.BCComboBoxSetActivatedFunction(maxlvl_box, _field_changed, data)
-    guitk.BCComboBoxSetActivatedFunction(dt2ms_box, _field_changed, data)
-    guitk.BCLineEditSetTextChangeFunction(length_edit, _field_changed, data)
     guitk.BCWindowSetAcceptFunction(TopWindow, _ok_pressed, data)
-
-    # A preset fills in its values and locks the fields; Custom leaves the
-    # saved values where they are and unlocks them.
-    guitk.BCComboBoxSetCurrentItem(level_box, LEVEL_NAMES.index(level))
-    _level_changed(level_box, LEVEL_NAMES.index(level), data)
 
     guitk.BCShow(TopWindow)
 

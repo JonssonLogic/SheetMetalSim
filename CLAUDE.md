@@ -37,13 +37,15 @@ including the rigid tools (found 2026-09-14; "Run 18" in the test log).
 **Solve levels were built on 2026-09-11** — a dialog on step 2, with step 7 generating the deck.
 See "Solve levels — built 2026-09-11" in `docs/test-log.md`. **Tested in ANSA by the user on
 2026-09-14**, Custom included: the level carries from step 2 to step 7 and survives saving, closing
-and reopening the model.
+and reopening the model. **Since 2026-12-02 there is no level drop-down** (see below): the fields
+open on Standard, a Lecture button fills in Lecture, Reset restores Standard, and any other values
+are recorded as Custom.
 
 | Level | blank | `MAXLVL` | finest | `DT2MS` | runtime |
 |---|---|---|---|---|---|
 | **Standard** | 2.0 mm | 2 | 1.0 mm | `-2.5E-7` | 90 min; 47% in `glstat` = 1.2x blank mass (run 14) |
 | **Lecture** | 4.0 mm | 2 | 2.0 mm | `-1.0E-6` | ~14 min (estimated — run 17 is open) |
-| **Custom** | 1–8 mm | 1–3 | — | 4 choices | shown live in the dialog |
+| **Custom** | 1–8 mm | 1–5 | — | 4 choices | not shown — the estimate was removed 2026-12-02 |
 
 ### What is being worked on next
 
@@ -132,10 +134,29 @@ nodes with the blankholder**, so run 14 very likely carried the same join. Detai
 2026-12-02, so students get it by running `install.bat` again — nothing about the installer had to
 change, since it fetches `main` afresh on every run.
 
+**Step 2 dialog simplified — built 2026-12-02, checked offline, not yet run in ANSA.** At the
+user's request (students were confused by the estimates and the warning): no Lecture / Standard /
+Custom drop-down and no readout. Three always-editable fields — blank size, `MAXLVL`, `DT2MS` —
+open on the values saved on the model, or Standard's; a **Lecture** button and a **Reset** button
+(back to Standard) only fill them in. The name recorded on the blank is worked out from the values
+(`FixGeoAndMesh._level_name`): Standard or Lecture when they match exactly, otherwise Custom, so
+step 7 and the four attributes are unchanged. `MAXLVL` now offers 1–5, the first labelled
+"1 (no refinement)" because that is what 1 means (R16 Vol I: 1 shell per original shell). **The
+deck limits the new levels:** `ADPSIZE = 1.0` stops refinement at about 0.5–1 mm whatever `MAXLVL`
+allows, so 4 and 5 mainly help from a coarse blank — `docs/open-decisions.md` item 8, not changed,
+a decision for the user. No run has used `MAXLVL` 1, 4 or 5. Details in `docs/test-log.md`, "Step 2
+dialog: three fields and two buttons". **Deployed 2026-12-02 23:26** with `install.ps1 -Backup`
+(ANSA and META closed first), hash-verified, backups at `.bak-20261202-232651`; the repo and
+`~/.BETA/.../3D-teknik/` match, and `FixGeoAndMesh.py` was the only script that changed. **Not yet
+tried in ANSA.** Committed and pushed to `main` 2026-12-02 at the user's request, so a student's
+next `install.bat` installs it. The blank size limits (1–8 mm) were discussed the same day and kept
+as they are.
+
 ~~**Ready for a session to pick up: recalibrate the step 2 added-mass estimate.**~~ **Done 2026-09-14**,
 to the brief in `docs/open-decisions.md` item 7. What remains from it is the optional LS-DYNA test
 that would explain the factor of two, and the runtime estimate's own calibration — both listed
-there under "Not part of this change".
+there under "Not part of this change". Since 2026-12-02 neither blocks anything: the estimate is no
+longer shown.
 
 ### Open and unresolved
 
@@ -154,7 +175,8 @@ there under "Not part of this change".
   `ADDED_MASS_CALIBRATION = 2.0` covers the factor of two LS-DYNA adds beyond the arithmetic — which
   is measured on both models but **unexplained**; `docs/open-decisions.md` item 7 has the test that
   would settle it. Lecture now reads x13.4 and Standard x2.6, and the readout shows the blank-mass
-  range as well as the finest element.
+  range as well as the finest element. **The readout was removed on 2026-12-02** at the user's
+  request; the measurements stand, but nothing in the tool shows them now.
 - ~~**Step 2's blankholder rule assumes the blankholder is on `punch1`'s side of the sheet.**~~
   ~~**Decided 2026-09-14 (user): no change.**~~ **Rewritten 2026-09-16 and measured on s_rail —
   fixed.** Every tool now follows one rule: its own off-plane geometry, then opposite the `die`,
@@ -470,9 +492,9 @@ with `float()`, which a comma breaks. Deck output is locale-proof either way: Py
 formatting always writes a period, whatever the machine's locale says. **Every dialog that takes a
 number now reads it through `_typed_number`** — steps 1, 2, 5, 6 and the springback export, one
 copy per script as the standalone-script convention requires. Keep the copies identical; the
-offline test drives all five at once so drift shows up immediately. Step 2's copy matters most: its
-blank size is read on every keystroke, so it is half-typed much of the time, and `None` cannot be
-compared with the size limits.
+offline test drives all five at once so drift shows up immediately. Step 2's copy mattered most
+while its blank size was read on every keystroke to refresh the readout; since 2026-12-02 it is read
+only when OK is pressed, but `None` still cannot be compared with the size limits.
 
 **Several `base.Check*` functions return `None` for the GOOD outcome.** `CheckAndFixGeometry`
 returns `None` when it finds nothing wrong and a dict of failures when it does; `CheckIntersections`
@@ -509,9 +531,9 @@ where `<ansa_install>` is `C:/Users/CV/AppData/Local/Apps/BETA_CAE_Systems/ansa_
 - **Blank** — `mesh_feature_parameters.ansa_mpar`, General, mixed quads. It needs quads for the
   `ELFORM 16` shells and the `ADPOPT=1` adaptive remeshing. **The element size comes from the
   solve level, not from the file**: `FixGeoAndMesh` calls
-  `mesh.SetMeshParamTargetLength("absolute", L)` after `ReadMeshParams` — 2 mm for Standard, 4 mm
-  for Lecture, anything from 1 to 8 mm under Custom. The `target_element_length = 2` in the file
-  is only what you get if that call fails. Order matters: `ReadMeshParams` would put the file's
+  `mesh.SetMeshParamTargetLength("absolute", L)` after `ReadMeshParams` — 2 mm by default
+  (Standard), 4 mm after the Lecture button, anything from 1 to 8 mm typed into the field. The
+  `target_element_length = 2` in the file is only what you get if that call fails. Order matters: `ReadMeshParams` would put the file's
   value straight back, so the override has to come after it.
 
   The bounds are ANSA's own: `explicit.ansa_qual` rejects shells under 0.35 mm and over 10 mm, and
@@ -633,12 +655,19 @@ name, blank size, `MAXLVL` and `DT2MS` — so it lives inside the model and need
 save. It survives saving, closing and reopening (confirmed by the user in ANSA, 2026-09-14). If
 step 2 never ran, step 7 says so and falls back to Standard rather than guessing.
 
-**Step 2 reopens on what is saved.** Its dialog reads the attributes back and starts there, so
-returning to step 2 after a Custom setup does not quietly reset it to Standard; with nothing saved
-it starts on Standard. A saved preset whose definition has since changed opens as Custom with the
-values the model was set up with, rather than silently taking on the new ones. A model set up
-before the blank size was carried keeps its level; if it was Custom, the blank field opens at
-2.0 mm and the console says so.
+**Step 2's dialog has no level selector** (since 2026-12-02). Its three fields — blank size,
+`MAXLVL`, `DT2MS` — are always editable. A **Lecture** button fills in Lecture's values and a
+**Reset** button Standard's, and neither locks anything: what the fields hold at OK is what is used.
+The level **name** stored with them is worked out from the values by `_level_name`: Standard or
+Lecture when they match that level exactly, otherwise Custom. So step 7's dialog and `*TITLE` still
+name the presets, and pressing Lecture and then changing one field gives Custom.
+
+**Step 2 reopens on what is saved.** Its dialog reads the three values back and starts there, so
+returning to step 2 does not quietly reset a model to Standard — Reset does that, on purpose; with
+nothing saved it starts on Standard. Only the values are restored, never the name, so a model set up
+as a preset that has since been redefined shows its original values and is recorded as Custom on
+OK. A model set up before the blank size was carried keeps its values; if it was Custom, the blank
+field opens at 2.0 mm and the console says so.
 
 **The key is not the name you create the attribute with.** It is the attribute's `Full Name`,
 `User/<group>/<name>` — the bare name returns `'Field not found!'`. Always pass
@@ -656,7 +685,8 @@ by the name you create it with".
   Students do not watch the console, so a console-only refusal reads as the button doing nothing.
   The dialog is always **in addition to** the console line, never instead of it, and `_message()`
   swallows its own failures so a missing GUI cannot turn a refusal into a traceback. Live feedback
-  that is not a refusal — step 2's readout as you type — stays in the dialog itself.
+  that is not a refusal stays in the dialog itself. (Step 2's readout was the example until it was
+  removed on 2026-12-02.)
 - **A problem that does not block, but would produce a quietly wrong run, asks instead of telling.**
   Step 7's `_confirm_export()` is the only one: it lists the parts nothing drives and offers
   "Export anyway" / "Cancel export". Reserve this shape for cases where the student genuinely has
@@ -688,7 +718,9 @@ on `sys.path` with `base.py`, `guitk.py`, `mesh.py` and `constants.py` whose fun
 harmless defaults, and the real module imports and runs. That is how the field walk was checked
 against the actual `explicit-main.k` (`ENDTIM`, `DT2MS`, `TSSFAC`, `ADPFREQ`, `MAXLVL`, `ADPENE`,
 `ORIEN`, `SHLEDG` all resolved to the right line and column) and how the estimator was confirmed
-to reproduce run 14 and run 15.
+to reproduce run 14 and run 15. (The estimator was removed on 2026-12-02. The 2026-12-02 dialog was
+checked the same way, button presses included: a recording `guitk` stub that keeps widgets as plain
+objects is enough to open the real dialog, press its buttons and call its OK handler.)
 
 Keep the stubs outside the project folder — they are a debugging aid, not part of the tool.
 

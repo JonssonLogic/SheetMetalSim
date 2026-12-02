@@ -80,11 +80,19 @@ reaching 0.5 mm carries 5.4x its real mass. Check `added mass` in `glstat` early
 | 09-14 | step 2 readout | mass on the finest element | **+ a blank-mass range row**, `READOUT_ROWS` 7 — 8 |
 | 09-11 | blank `target_element_length` | fixed `2` in the `.ansa_mpar` | set per level via `mesh.SetMeshParamTargetLength` — the file value is now only a fallback |
 | 12-02 | topology before meshing | bare `base.Topo()` first in `_run`: visible CONS, and joins **across parts** (`paste_different_pids` defaults to `True`) | `_keep_parts_apart`: release CONS and hot points shared between parts, then `base.Topo(cons="all", paste_different_pids=False)`, then count both again. See "Parts joined by topology at step 2" |
+| 12-02 | step 2 dialog | Lecture / Standard / Custom drop-down, presets lock the fields; live readout of finest element, mass factors, cycles and runtime; warning past x5 | **three fields, always editable**, opening on what the model has saved or else Standard; a **Lecture** button and a **Reset** button (Standard) that only fill them in; no readout, no warning. The user's request: students were confused by the estimates and the warning. See "Step 2 dialog: three fields and two buttons" |
+| 12-02 | `MAXLVL` choices | `1`, `2`, `3` | `1`–`5`, the first shown as "1 (no refinement)" |
+| 12-02 | level name recorded | whichever the drop-down showed | worked out from the values on OK (`_level_name`): Standard or Lecture when they match exactly, otherwise Custom |
+| 12-02 | estimator | `WAVE_SPEED`, `TSSFAC`, `ADDED_MASS_CALIBRATION`, `NOMINAL_STROKE_TIME`, `REFERENCE_*`, `MASS_FACTOR_WARNING`, `READOUT_ROWS`, `LEVEL_NAMES`, `LEVEL_NOTES`; `_mass_factor`, `_derived`, `_readout`, `_refresh`, `_level_changed`, `_field_changed` | **deleted** |
 
 To revert tool meshing to v2025: set `TOOLS_MPAR = "mesh_feature_parameters.ansa_mpar"`.
 
 To revert the 12-02 topology change: delete the `_keep_parts_apart(pids)` call in `_run` and put
 `base.Topo()` back as the first line of `_run`. That brings the joins back.
+
+To revert the 12-02 dialog change, take the dialog code from the commit before it:
+`git show bb5b8db:Ansa/3D-teknik/FixGeoAndMesh.py`. That version already has the topology change,
+so only the solve-level section and the dialog functions differ.
 
 ### Other scripts
 
@@ -1157,6 +1165,13 @@ corrected figures; the old formula measured about 3x low wherever scaling was si
 2 dialog underestimates added mass about 3x"). Standard's 47% is `glstat`'s percentage of the whole
 model including the rigid tools: 1.19x per blank mass.
 
+**Changed 2026-12-02: the levels are no longer chosen from a list.** The dialog opens on Standard's
+values in three always-editable fields; a Lecture button fills in Lecture's and Reset puts
+Standard's back. Custom is no longer a choice, only the name a result gets when its values match
+neither. `MAXLVL` goes to 5, and nothing is shown live: the Custom row's "live" columns and "with
+the cost shown before you commit" no longer hold. The two presets' values are unchanged. See
+"Step 2 dialog: three fields and two buttons".
+
 "Lecture" rather than "Fast" or "Coarse" on purpose: it says what the run is
 *for*. A student is far less likely to quote numbers off something called
 Lecture than off something called Fast, which sounds like a valid trade.
@@ -1296,6 +1311,10 @@ validating a 3.7-hour run that may never be used.
 the dialog will tell them what it costs (2 mm blank, MAXLVL 3, `-1.0E-7` reads
 ~~x1.0~~ **x1.3** mass, 1,111,111 cycles, ~225 min — against the 3.7 h estimated here). It is
 still not a validated level and is not offered as one.
+
+**Since 2026-12-02 the dialog no longer tells them** — the readout was removed — so those
+figures are only here. `-1.0E-7` is still one of the four `DT2MS` choices. The 0.5 mm finest
+element that "MAXLVL 3" on a 2 mm blank implies may not be reached either: see open-decisions 8.
 
 ### Open: how punch time interacts
 
@@ -1534,6 +1553,81 @@ same day, which is all a student needs: `install.bat` installs whatever `main` h
 blankholder 1.40. "The CAD carries no thickness offset" (CLAUDE.md) and `MST = -(t + 0.1)` were
 worked out on the first model, where it is. What `MST` does on top of a 0.15 / 0.25 mm gap has not
 been checked.
+
+## Step 2 dialog: three fields and two buttons, `MAXLVL` up to 5 (2026-12-02)
+
+**Requested by the user:** "I don't want the warnings and estimation. The students are just confused
+by them. Instead of a dropdown with standard, lecture and custom, make it always custom but with the
+standard as default values. Then a button that says lecture that sets the values to lecture-values,
+and a reset-button that restores the standard values. I also want to be able to select more
+adaptive levels. And I'm not sure if 1 even does anything?"
+
+**Built**, all in `FixGeoAndMesh.py`:
+
+| | before | now |
+|---|---|---|
+| level | drop-down: Lecture / Standard / Custom; a preset locked the fields | no drop-down; the three fields are always editable |
+| buttons | — | **Lecture** fills in 4.0 / 2 / `-1.0E-6`; **Reset** fills in Standard's 2.0 / 2 / `-2.5E-7`. Neither locks anything |
+| opens on | the level saved on the model, else Standard | the **values** saved on the model, else Standard |
+| `MAXLVL` | `1`, `2`, `3` | `1 (no refinement)`, `2`, `3`, `4`, `5` |
+| below the fields | purpose line, finest element, unscaled size, mass factors, cycles, runtime, warning past x5 | nothing |
+| blank size label | `Blank element size [mm]:` | `Blank element size [mm], 1 to 8:`, since nothing checks the field while it is typed in any more — only OK does, with the same two refusal dialogs as before |
+
+**The level name is now worked out, not chosen.** `_level_name` returns Standard or Lecture when
+the three values match that level exactly, and Custom otherwise. The four attributes on the blank
+are unchanged, so step 7 needs no change: its dialog still says "Solve level: Lecture (set in
+step 2)", and `*TITLE` still starts `EXPLICIT_SHEET_METAL_FORMING_LECTURE_...`, which keeps run 17's
+output recognisable. Recording everything as Custom, which "always custom" might also mean, was
+considered and not done: it would have dropped the names from every title for no gain. Pressing
+Lecture and then changing one field gives Custom; typing Standard's values by hand gives Standard.
+
+**Reopening restores values only.** The old "this preset has changed since, shown as Custom" path is
+gone because nothing needs it: a model set up as a preset that has since been redefined opens on its
+original values and is recorded as Custom on OK.
+
+**`MAXLVL 1` does do something: it turns refinement off.** R16 Vol I, `*CONTROL_ADAPTIVE`:
+*"Values of 1, 2, 3, 4, … allow a maximum of 1, 4, 16, 64, … shells, respectively, to be created
+for each original shell."* One shell per original shell is no split at all, so the blank keeps its
+starting size for the whole run. It stays in the list because that is a legitimate comparison to
+show, and it is labelled "1 (no refinement)" because a bare 1 reads as one level of refinement —
+the same off-by-one this log already retracted once ("Refinement vs mass vs runtime"). **No run has
+used it.**
+
+**4 and 5 are limited by the deck, not only by `MAXLVL`.** `ADPSIZE = 1.0` in the template means
+LS-DYNA does not split a shell whose shortest edge is under 1.0 mm, so refinement ends at about
+0.5–1 mm whatever `MAXLVL` allows: 4 and 5 only do much from a coarse blank, such as 6 mm at
+`MAXLVL 4` reaching 0.75 mm. From the manual, not measured. Written up with options in
+open-decisions 8, and **not changed**. **No run has used 4 or 5.**
+
+**The estimator is deleted, not hidden.** Its measurements and calibration stay in "The step 2
+dialog underestimates added mass about 3x" and open-decisions 7; the code is in commit `bb5b8db`.
+Nothing in the tool now tells a student what a setting costs. That was the request, and it matters
+more with 4 and 5 on the list, where the mass factors the old readout would have shown run to
+hundreds.
+
+**Checked offline**, against stubbed `ansa` modules driving the real `FixGeoAndMesh` and
+`OutputToLSDyna`: layout and defaults; Lecture; Lecture then a changed field (Custom); Lecture then
+Reset (Standard); `1 (no refinement)` reaching the run as `MAXLVL 1` and `5` as `5`; Standard typed
+by hand with a decimal comma (Standard); four refusals (`abc`, empty, `9`, `0,5`), each leaving the
+dialog open, running nothing, storing nothing and showing one dialog; reopening on saved values;
+eight saved states (a preset, a 3-level Custom, a redefined preset, `-1e-06` typed into ANSA's card,
+pre-2026-09-14 Lecture and Custom without a blank size, a `MAXLVL 7` and a 12 mm blank, the last two
+opening on Standard); and step 7 reading `MAXLVL` 5 and 1 back and writing each into
+`*CONTROL_ADAPTIVE` columns 31–40, the rest of the line unchanged, with a matching `*TITLE`. No
+failures. Every `guitk` function the dialog calls exists in ANSA 25.1.1's own API stubs. The stubs
+cannot show the layout as ANSA draws it, nor whether `BCLineEditSetDouble` shows `4.0` or `4`.
+
+**To verify in ANSA:** open step 2 on a fresh model (2.0 / 2 / `-2.5E-7`, no text below the
+fields); press Lecture (4 / 2 / `-1.0E-6`), then Reset; press OK and check the console says
+`Solve level 'Standard'`. Then reopen step 2 on a model set up with something else and check it
+opens on those values. Step 7's dialog should show the matching name.
+
+**Deployed 2026-12-02 23:26** with `install.ps1 -Backup`, after the user closed ANSA; META was not
+running. Hash-verified, backups at `.bak-20261202-232651`. Before the install, `FixGeoAndMesh.py`
+was the only script that differed from the deployed copy. `ANSA.xml` and META's `gui/META.xml` also
+differed, both rewritten by ANSA and META on exit at 21:56, mostly as reordered XML attributes; the
+install put the repo copies back, as every install does. Not yet tried in ANSA. Committed and pushed
+to `main` the same day at the user's request, so a student's next `install.bat` installs it.
 
 ## Blank material
 
